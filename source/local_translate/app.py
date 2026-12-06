@@ -738,14 +738,28 @@ class App:
             area.configure(state='normal')
             area.delete('1.0', 'end')
             area.insert('1.0', value[key])
+        source_only = value.get('source_only')
         self.copy_menu_button.configure(state='normal')
+        for index in (0, 2):
+            self.copy_menu.entryconfigure(index, state='disabled' if source_only else 'normal')
         self.copy_menu.entryconfigure(3, state='normal' if value['latex'].strip() else 'disabled')
         self.copy_menu.entryconfigure(5, state='normal')
-        if self.result_image is None and (value['translation'] != value['original'] or value['latex']):
+        if source_only:
+            self.compare_button.configure(state='disabled')
+            self.panes.forget(self.frames['translation'])
+            if str(self.frames['original']) not in self.panes.panes():
+                self.panes.add(self.frames['original'], stretch='always', minsize=28)
+            self.pane_titles['original'].configure(text=value.get('message') or '原文', wraplength=350)
+            title = self.pane_titles['original']
+            title.pack(side='top', fill='x', before=self.texts['original'])
+            self.texts['original'].configure(state='disabled')
+        elif self.result_image is None and (value['translation'] != value['original'] or value['latex']):
             self.reveal_result(outside_selection=True)
         elif self.result_image is not None:
             self.show_images()
-        if value.get('placed'):
+        if source_only:
+            status = '原文可复制' if not value.get('message') else '无可用译文 · 原文可复制'
+        elif value.get('placed'):
             status = f'贴回 {value["placed"]} 处'
             if value.get('partial') or value.get('skipped'):
                 status = '部分' + status
@@ -781,7 +795,8 @@ class App:
     def toggle_text(self):
         if self.result_image is None:
             self.reveal_result()
-            self.texts['translation'].focus_set()
+            key = 'original' if self.data and self.data.get('source_only') else 'translation'
+            self.texts[key].focus_set()
             return
         self.text_mode = not self.text_mode
         if self.text_mode:

@@ -512,6 +512,11 @@ def translate_labels(blocks, selected_model):
             result.get('eval_duration', 0) / 1e9, result.get('eval_count', 0))
 
 
+def original_only(original, message=None):
+    return {'original': original, 'translation': '', 'latex': '', 'replacements': [],
+            'source_only': True, 'message': message}
+
+
 def text_translation(rows, selected_model):
     blocks = group_paragraphs(rows)
     blocks = [{**block, 'source': repair_ocr_notation(block['source'])} for block in blocks]
@@ -523,7 +528,7 @@ def text_translation(rows, selected_model):
                     and bool(re.search(r'\b(?:univ\.|university|dept\.?|institute)\s', joined, re.I)))
     found = [block for block in blocks if not block.get('reference_fixed') and translatable(block['source'])]
     if not found:
-        raise ValueError('未识别到可翻译的英文文字。')
+        return original_only('\n'.join(block['source'] for block in blocks))
     candidates = []
     for block in found:
         prefix, body = split_index(block['source'])
@@ -590,14 +595,14 @@ def text_translation(rows, selected_model):
         for block in blocks)
     rejected = [block for block in candidates if tuple(block['box']) not in placed]
     citations_left = sum(block['citation'] for block in rejected)
-    if not replacements and not citations_left:
-        raise ValueError('已识别文字，但没有通过校验的中文译文。')
     partial = (affiliations or any(item.get('incomplete') for item in replacements)
                or any(not block['citation'] and not labels.get(str(index))
                       for index, block in enumerate(candidates, start=1) if tuple(block['box']) not in placed))
     painted = drop_redundant(replacements)
-    return {'original': original, 'translation': translation, 'replacements': painted,
-            'latex': '', 'decoder_seconds': seconds, 'generated_tokens': tokens,
+    content = ({'original': original, 'translation': translation, 'replacements': painted, 'latex': ''}
+               if replacements else original_only(
+                   original, '没有通过校验的译文。' if not citations_left else None))
+    return {**content, 'decoder_seconds': seconds, 'generated_tokens': tokens,
             'model': selected_model, 'partial': partial, 'citations_left': citations_left,
             'diagnostics': {'candidates': len(candidates), 'accepted': len(replacements),
                             'rejected': [originals[tuple(block['box'])] for block in rejected]}}
@@ -653,24 +658,34 @@ def translate(image):
     article = sum(len(row['source']) for row in rows) >= 400
     translatable_rows = [row for row in rows if translatable(row['source'])]
     formula_rows = [row for row in rows if looks_like_formula(row['source'])]
-    if not translatable_rows and not formula_rows:
-        raise ValueError('这个区域只有中文或无法翻译的英文名，没有可贴回的译文。')
+    original = '\n'.join(row['source'] for row in rows)
     cloud = bool(job is not None and job.cloud and not formula_rows)
-    if cloud:
-        route = 'text'
-        result = text_translation(rows, job.cloud[1])
-    else:
-        models = installed_models()
-        selected_model = ARTICLE_MODEL if article and ARTICLE_MODEL in models else TEXT_MODEL
-        if latin >= 3 and selected_model in models and translatable_rows and not formula_rows:
+    try:
+        if not translatable_rows and not formula_rows:
+            route = 'ocr'
+            result = original_only(original)
+        elif cloud:
             route = 'text'
-            result = text_translation(rows, selected_model)
+            result = text_translation(rows, job.cloud[1])
         else:
-            route = 'vision'
-            if MODEL not in models:
-                raise RuntimeError(f'本机未安装 {MODEL}，无法进一步识别此截图。')
-            result = vision_translation(image, translatable_rows)
-    result['backend'] = 'cloud' if cloud else 'local'
+            models = installed_models()
+            selected_model = ARTICLE_MODEL if article and ARTICLE_MODEL in models else TEXT_MODEL
+            if latin >= 3 and selected_model in models and translatable_rows and not formula_rows:
+                route = 'text'
+                result = text_translation(rows, selected_model)
+            else:
+                route = 'vision'
+                if MODEL not in models:
+                    raise ValueError(f'本机未安装 {MODEL}，无法进一步识别此截图。')
+                result = vision_translation(image, translatable_rows)
+                if (not result['replacements'] and not result['latex'].strip()
+                        and (not result['translation'].strip()
+                             or normalized(result['translation']) == normalized(result['original']))):
+                    result = original_only(original)
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        route = 'ocr'
+        result = original_only(original, friendly_error(error))
+    result['backend'] = 'cloud' if cloud and route != 'ocr' else 'local'
     result['timing'] = {'route': route, 'ocr_engine': ocr_engine,
                         'ocr_seconds': round(ocr_finished - start, 3),
                         'translation_seconds': round(time.perf_counter() - ocr_finished, 3)}

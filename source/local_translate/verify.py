@@ -68,14 +68,25 @@ english_echo = {'message': {'content': '{"1":"Read the whole article"}'}}
 with (patch.object(engine, 'ocr_rows', return_value=([english_row], 'windows')),
       patch.object(engine, 'installed_models', return_value={engine.TEXT_MODEL, engine.MODEL}),
       patch.object(engine, 'request', return_value=english_echo) as chat):
-    try:
-        engine.translate(Image.new('RGB', (200, 25)))
-    except ValueError as error:
-        check('English echo reports failure without a second vision request',
-              '校验' in str(error) and chat.call_count == 1
-              and chat.call_args.args[1]['model'] == engine.TEXT_MODEL)
-    else:
-        raise AssertionError('An English echo was reported as a translation')
+    result = engine.translate(Image.new('RGB', (200, 25)))
+    check('English echo preserves copyable OCR without a second vision request',
+          result['source_only'] and result['original'] == english_row['source']
+          and not result['translation'] and not result['replacements'] and chat.call_count == 1
+          and chat.call_args.args[1]['model'] == engine.TEXT_MODEL)
+plain_rows = [{'source': '本地截图翻译', 'box': [0, 0, 180, 24]},
+              {'source': '2026-12-07', 'box': [0, 32, 180, 58]}]
+with (patch.object(engine, 'ocr_rows', return_value=(plain_rows, 'rapid')),
+      patch.object(engine, 'installed_models') as models, patch.object(engine, 'request') as chat):
+    plain_result = engine.translate(Image.new('RGB', (200, 60)))
+    check('Chinese text and numbers can be copied without calling a translation model',
+          plain_result['source_only'] and plain_result['original'] == '本地截图翻译\n2026-12-07'
+          and not models.called and not chat.called)
+with (patch.object(engine, 'ocr_rows', return_value=([english_row], 'rapid')),
+      patch.object(engine, 'installed_models', side_effect=ConnectionRefusedError)):
+    offline_result = engine.translate(Image.new('RGB', (200, 25)))
+    check('OCR is still copyable if the configured translation backend is unavailable',
+          offline_result['source_only'] and offline_result['original'] == english_row['source']
+          and 'Ollama' in offline_result['message'])
 check('proxy-free loopback only', engine.ENDPOINT == 'http://127.0.0.1:11434')
 cloud = (engine.cloud_endpoint('https://provider.example/v1'), 'text-model', 'test-key')
 reply = {'choices': [{'message': {'content': '{"1":"阅读整篇文章"}'}, 'finish_reason': 'stop'}]}
@@ -328,6 +339,27 @@ application.copy('original')
 check('copy original text', application.root.clipboard_get() == results[0]['original'])
 application.copy('both')
 check('copy comparison', '\n\n' in application.root.clipboard_get())
+source_case = app.App(native=False)
+try:
+    source_case.compare.set(False)
+    source_case.open_result((165, 255, 550, 460))
+    source_case.show_result(plain_result.copy(), .1)
+    source_case.root.update()
+    check('source-only result enables copying without pretending to have a translation',
+          str(source_case.copy_menu_button.cget('state')) == 'normal'
+          and source_case.copy_menu.entrycget(0, 'state') == 'disabled'
+          and source_case.copy_menu.entrycget(2, 'state') == 'disabled')
+    with patch.object(source_case.root, 'clipboard_clear'), patch.object(source_case.root, 'clipboard_append') as clipboard:
+        source_case.copy_menu.invoke(1)
+        check('the Original menu copies the exact recognized text',
+              clipboard.call_args.args == (plain_result['original'],))
+    source_case.copy_menu.invoke(5)
+    source_case.root.update()
+    check('source-only selection opens the original text pane even when comparison is off',
+          source_case.texts['original'].winfo_ismapped() and not source_case.texts['translation'].winfo_ismapped()
+          and source_case.texts['original'].get('1.0', 'end-1c') == plain_result['original'])
+finally:
+    source_case.quit()
 application.compare.set(False)
 application.toggle_compare()
 application.compare.set(True)

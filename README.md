@@ -17,6 +17,8 @@ pwsh -File ./source/local_translate/run.ps1 -Action Launch
 2. 用工具栏切换原文对照或复制。右键或按 Esc 退出。
 3. 右键托盘图标修改快捷键、设置开机启动或退出。若热键被占用，先释放冲突绑定。
 
+框选中文、数字等无需翻译的内容时，可直接复制识别出的原文，无需调用翻译模型。翻译失败或译文校验未通过时，也可通过「复制 → 原文」复制整段，或用「复制 → 选取文字」选取一部分。
+
 也可用 Python 的无控制台入口 `source/local_translate/Local-Screenshot-Translate.pyw`。Windows OCR 提供本机回退，识别语言取决于系统已安装的语言包。
 
 ## 隐私与限制
