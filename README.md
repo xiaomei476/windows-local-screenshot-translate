@@ -7,7 +7,7 @@
 需要 Windows 10/11、带 Tk 的 64 位 Python 3.12，以及已启动的 Ollama。在仓库根目录打开 PowerShell。
 
 ```powershell
-py -3.12 -m pip install Pillow numpy opencv-python-headless rapidocr-onnxruntime==1.4.4
+py -3.12 -m pip install Pillow numpy opencv-python rapidocr-onnxruntime==1.4.4
 ollama pull qwen3:1.7b
 ollama pull qwen3-vl:4b-instruct
 pwsh -File ./source/local_translate/run.ps1 -Action Launch
